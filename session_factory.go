@@ -58,12 +58,18 @@ var applVerIDLookup = map[string]string{
 	"FIX.5.0SP2":     "9",
 }
 
+type SessionFactory = sessionFactory
+
 type sessionFactory struct {
 	// True if building sessions that initiate logon.
 	BuildInitiators bool
 }
 
 const shortForm = "15:04:05"
+
+func (f SessionFactory) CreateSession(sessionID SessionID, storeFactory MessageStoreFactory, settings *SessionSettings, logFactory LogFactory, application Application) (*Session, error) {
+	return f.createSession(sessionID, storeFactory, settings, logFactory, application)
+}
 
 // Creates Session, associates with internal session registry.
 func (f sessionFactory) createSession(
@@ -517,7 +523,9 @@ func (f sessionFactory) buildInitiatorSettings(session *session, settings *Sessi
 		}
 	}
 
-	return f.configureSocketConnectAddress(session, settings)
+	// TODO: Move this out - this is transport-specific and not really related to session configuration.
+	// return f.configureSocketConnectAddress(session, settings)
+	return nil
 }
 
 func (f sessionFactory) configureSocketConnectAddress(session *session, settings *SessionSettings) (err error) {

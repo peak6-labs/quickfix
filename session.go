@@ -20,11 +20,14 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quickfixgo/quickfix/datadictionary"
 	"github.com/quickfixgo/quickfix/internal"
 )
+
+type Session = session
 
 // The Session is the primary FIX abstraction for message communication.
 type session struct {
@@ -54,6 +57,7 @@ type session struct {
 	peerTimer  *internal.EventTimer
 	sentReset  bool
 	stopOnce   sync.Once
+	done       atomic.Pointer[chan struct{}]
 
 	targetDefaultApplVerID string
 
@@ -64,6 +68,10 @@ type session struct {
 
 	timestampPrecision      TimestampPrecision
 	lastCheckedResetSeqTime time.Time
+}
+
+func (s *Session) OnEventf(format string, args ...any) {
+	s.log.OnEventf(format, args...)
 }
 
 func (s *session) logError(err error) {
@@ -82,6 +90,16 @@ type connect struct {
 	err        chan<- error
 }
 
+// Connect sends a `connect` message to the session's admin channel to connect the session to the provided
+// message channels.
+func (s *Session) Connect(msgIn <-chan fixIn, msgOut chan<- []byte) error {
+	return s.connect(msgIn, msgOut)
+}
+
+func (s *Session) DisconnectedC() <-chan struct{} {
+	return *s.done.Load()
+}
+
 func (s *session) connect(msgIn <-chan fixIn, msgOut chan<- []byte) error {
 	rep := make(chan error)
 	s.admin <- connect{
@@ -95,6 +113,11 @@ func (s *session) connect(msgIn <-chan fixIn, msgOut chan<- []byte) error {
 
 type stopReq struct{}
 
+// Close stops the session.
+func (s *Session) Close() {
+	s.stop()
+}
+
 func (s *session) stop() {
 	// Stop once.
 	s.stopOnce.Do(func() {
@@ -105,6 +128,10 @@ func (s *session) stop() {
 type waitChan <-chan interface{}
 
 type waitForInSessionReq struct{ rep chan<- waitChan }
+
+func (s *Session) WaitForInSessionTime() {
+	s.waitForInSessionTime()
+}
 
 func (s *session) waitForInSessionTime() {
 	rep := make(chan waitChan)
@@ -811,8 +838,17 @@ type fixIn struct {
 	receiveTime time.Time
 }
 
+type FixIn = fixIn
+
+func NewFixIn(bytes *bytes.Buffer, receiveTime time.Time) FixIn {
+	return FixIn{bytes: bytes, receiveTime: receiveTime}
+}
+
 func (s *session) onDisconnect() {
 	s.log.OnEvent("Disconnected")
+	if done := s.done.Load(); done != nil {
+		close(*done)
+	}
 	if s.ResetOnDisconnect {
 		if err := s.dropAndReset(); err != nil {
 			s.logError(err)
@@ -857,7 +893,10 @@ func (s *session) onAdmin(msg interface{}) {
 		s.messageOut = msg.messageOut
 		s.sentReset = false
 
-		s.Connect(s)
+		done := make(chan struct{})
+		s.done.Store(&done)
+
+		s.stateMachine.Connect(s)
 
 	case stopReq:
 		s.Stop(s)
@@ -868,6 +907,10 @@ func (s *session) onAdmin(msg interface{}) {
 		}
 		close(msg.rep)
 	}
+}
+
+func (s *Session) Run() {
+	s.run()
 }
 
 func (s *session) run() {
