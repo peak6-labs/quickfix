@@ -524,8 +524,7 @@ func (f sessionFactory) buildInitiatorSettings(session *session, settings *Sessi
 	}
 
 	// TODO: Move this out - this is transport-specific and not really related to session configuration.
-	// return f.configureSocketConnectAddress(session, settings)
-	return nil
+	return f.configureSocketConnectAddress(session, settings)
 }
 
 func (f sessionFactory) configureSocketConnectAddress(session *session, settings *SessionSettings) (err error) {
@@ -547,11 +546,11 @@ func (f sessionFactory) configureSocketConnectAddress(session *session, settings
 		}
 
 		if socketConnectHost, err = settings.Setting(hostConfig); err != nil {
-			return
+			return nil
 		}
 
 		if socketConnectPort, err = settings.Setting(portConfig); err != nil {
-			return
+			return nil
 		}
 
 		session.SocketConnectAddress = append(session.SocketConnectAddress, net.JoinHostPort(socketConnectHost, socketConnectPort))

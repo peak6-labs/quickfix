@@ -19,6 +19,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -108,7 +109,9 @@ func NewInitiator(app Application, storeFactory MessageStoreFactory, appSettings
 		if err != nil {
 			return nil, err
 		}
-
+		if len(session.SocketConnectAddress) == 0 {
+			return nil, fmt.Errorf("no Socket connection address")
+		}
 		i.sessions[sessionID] = session
 	}
 
