@@ -1,11 +1,6 @@
 # QuickFIX/Go
 
-[![Build Status](https://github.com/quickfixgo/quickfix/workflows/CI/badge.svg)](https://github.com/quickfixgo/quickfix/actions) [![GoDoc](https://godoc.org/github.com/quickfixgo/quickfix?status.png)](https://godoc.org/github.com/quickfixgo/quickfix) [![Go Report Card](https://goreportcard.com/badge/github.com/quickfixgo/quickfix)](https://goreportcard.com/report/github.com/quickfixgo/quickfix)
-
-Open Source [FIX Protocol](http://www.fixprotocol.org/) library implemented in Go
-
-### Looking for help with `MessageStore` syntax changes?
-See v0.9.0 release notes [here](https://github.com/quickfixgo/quickfix/releases/tag/v0.9.0)
+Fork of [QuickFIX/Go](https://github.com/quickfixgo/quickfix) needed to enable [FIX over NATS](https://github.com/peak6-labs/natsfix).
 
 
 ## About
