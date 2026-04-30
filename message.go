@@ -139,8 +139,11 @@ func NewMessage() *Message {
 	return m
 }
 
-// CopyInto erases the dest messages and copies the currency message content
-// into it.
+// CopyInto erases the dest message and copies this message content into it.
+//
+// Warning: CopyInto preserves legacy FieldMap.CopyInto behavior, so repeated
+// TagValues under the same tag, such as repeating group contents, are not fully
+// copied. Use CopyIntoDeep to preserve complete field slices.
 func (m *Message) CopyInto(to *Message) {
 	m.Header.CopyInto(&to.Header.FieldMap)
 	m.Body.CopyInto(&to.Body.FieldMap)
@@ -152,6 +155,23 @@ func (m *Message) CopyInto(to *Message) {
 	to.fields = make([]TagValue, len(m.fields))
 	for i := range to.fields {
 		to.fields[i].init(m.fields[i].tag, m.fields[i].value)
+	}
+}
+
+// CopyIntoDeep erases the dest message and copies this message content into it,
+// preserving every TagValue stored for each tag. As with CopyInto, rawMessage is
+// not copied, so Bytes and String on the destination rebuild from field maps.
+func (m *Message) CopyIntoDeep(to *Message) {
+	m.Header.CopyIntoDeep(&to.Header.FieldMap)
+	m.Body.CopyIntoDeep(&to.Body.FieldMap)
+	m.Trailer.CopyIntoDeep(&to.Trailer.FieldMap)
+
+	to.ReceiveTime = m.ReceiveTime
+	to.bodyBytes = make([]byte, len(m.bodyBytes))
+	copy(to.bodyBytes, m.bodyBytes)
+	to.fields = make([]TagValue, len(m.fields))
+	for i := range to.fields {
+		to.fields[i] = cloneTagValue(m.fields[i])
 	}
 }
 
@@ -571,6 +591,13 @@ func (m *Message) Bytes() []byte {
 		return m.rawMessage.Bytes()
 	}
 
+	return m.build()
+}
+
+// Build constructs bytes from the current Header, Body, and Trailer fields.
+// It ignores any raw message buffer captured during parsing and recalculates
+// BodyLength and CheckSum.
+func (m *Message) Build() []byte {
 	return m.build()
 }
 
