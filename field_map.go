@@ -302,6 +302,10 @@ func (m *FieldMap) clearNoLock() {
 }
 
 // CopyInto overwrites the given FieldMap with this one.
+//
+// Warning: CopyInto preserves legacy behavior for repeated TagValues under the
+// same tag, such as repeating group contents. Only the first TagValue for each
+// tag is copied. Use CopyIntoDeep to preserve complete field slices.
 func (m *FieldMap) CopyInto(to *FieldMap) {
 	m.rwLock.RLock()
 	defer m.rwLock.RUnlock()
@@ -315,6 +319,33 @@ func (m *FieldMap) CopyInto(to *FieldMap) {
 	to.tags = make([]Tag, len(m.tags))
 	copy(to.tags, m.tags)
 	to.compare = m.compare
+}
+
+// CopyIntoDeep overwrites the given FieldMap with this one, preserving every
+// TagValue stored for each tag.
+func (m *FieldMap) CopyIntoDeep(to *FieldMap) {
+	m.rwLock.RLock()
+	defer m.rwLock.RUnlock()
+
+	to.tagLookup = make(map[Tag]field)
+	for tag, f := range m.tagLookup {
+		clone := make(field, len(f))
+		for i := range f {
+			clone[i] = cloneTagValue(f[i])
+		}
+		to.tagLookup[tag] = clone
+	}
+	to.tags = make([]Tag, len(m.tags))
+	copy(to.tags, m.tags)
+	to.compare = m.compare
+}
+
+func cloneTagValue(tv TagValue) TagValue {
+	return TagValue{
+		tag:   tv.tag,
+		value: append([]byte(nil), tv.value...),
+		bytes: append([]byte(nil), tv.bytes...),
+	}
 }
 
 func (m *FieldMap) add(f field) {

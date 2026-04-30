@@ -191,6 +191,41 @@ func TestFieldMap_CopyInto(t *testing.T) {
 	assert.Equal(t, "a", s)
 }
 
+func TestFieldMap_CopyIntoDeep(t *testing.T) {
+	group := NewRepeatingGroup(453, GroupTemplate{
+		GroupElement(448),
+		GroupElement(447),
+		GroupElement(452),
+	})
+	group.Add().
+		SetString(448, "party1").
+		SetString(447, "D").
+		SetString(452, "28")
+	group.Add().
+		SetString(448, "party2").
+		SetString(447, "D").
+		SetString(452, "28")
+
+	var fMapA FieldMap
+	fMapA.init()
+	fMapA.SetGroup(group)
+
+	var fMapB FieldMap
+	fMapB.init()
+	fMapA.CopyIntoDeep(&fMapB)
+
+	assert.Equal(t, len(fMapA.tagLookup[453]), len(fMapB.tagLookup[453]))
+
+	var copied bytes.Buffer
+	writeField(fMapB.tagLookup[453], &copied)
+	assert.Equal(t, "453=2448=party1447=D452=28448=party2447=D452=28", copied.String())
+
+	fMapA.tagLookup[453][1].value[0] = 'X'
+	fMapA.tagLookup[453][1].bytes[4] = 'X'
+	assert.Equal(t, []byte("party1"), fMapB.tagLookup[453][1].value)
+	assert.Equal(t, "448=party1", string(fMapB.tagLookup[453][1].bytes))
+}
+
 func TestFieldMap_Remove(t *testing.T) {
 	var fMap FieldMap
 	fMap.init()

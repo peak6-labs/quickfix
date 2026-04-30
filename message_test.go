@@ -126,6 +126,40 @@ func (s *MessageSuite) TestBuild() {
 	s.True(bytes.Equal(expectedBytes, result), "Unexpected bytes, got %s", string(result))
 }
 
+func (s *MessageSuite) TestBuildIgnoresRawMessage() {
+	rawMsg := bytes.NewBufferString("8=FIX.4.29=10435=D34=249=TW52=20140515-19:49:56.65956=ISLD11=10021=140=154=155=TSLA60=00010101-00:00:00.00010=039")
+
+	s.Nil(ParseMessage(s.msg, rawMsg))
+	s.msg.Body.SetString(11, "upstream-id")
+
+	built := s.msg.Build()
+	s.Equal(rawMsg.String(), string(s.msg.Bytes()))
+	s.NotEqual(rawMsg.String(), string(built))
+	s.Contains(string(built), "11=upstream-id")
+	s.NotContains(string(built), "11=100")
+
+	parsedBuilt := NewMessage()
+	s.Nil(ParseMessage(parsedBuilt, bytes.NewBuffer(built)))
+
+	bodyLength, err := parsedBuilt.Header.GetInt(tagBodyLength)
+	s.Nil(err)
+	bodyStart := bytes.Index(built, []byte("35="))
+	checkSumStart := bytes.LastIndex(built, []byte("10="))
+	s.Equal(checkSumStart-bodyStart, bodyLength)
+
+	checkSum, err := parsedBuilt.Trailer.GetString(tagCheckSum)
+	s.Nil(err)
+	s.Equal(formatCheckSum(byteSum(built[:checkSumStart])%256), checkSum)
+}
+
+func byteSum(b []byte) int {
+	total := 0
+	for _, c := range b {
+		total += int(c)
+	}
+	return total
+}
+
 func (s *MessageSuite) TestReBuild() {
 	rawMsg := bytes.NewBufferString("8=FIX.4.29=10435=D34=249=TW52=20140515-19:49:56.65956=ISLD11=10021=140=154=155=TSLA60=00010101-00:00:00.00010=039")
 
@@ -503,6 +537,25 @@ func (s *MessageSuite) TestCopyIntoMessage() {
 	s.True(dest.IsMsgTypeOf("D"))
 	s.Equal(dest.String(), renderedString)
 	s.Equal(string(dest.Bytes()), renderedString)
+}
+
+func (s *MessageSuite) TestCopyIntoDeepMessage() {
+	dict, dictErr := datadictionary.Parse("spec/FIX44.xml")
+	s.Nil(dictErr)
+
+	msgString := "8=FIX.4.49=18735=D34=249=0100150=01001a52=20231231-20:19:4156=TEST" +
+		"1=acct111=1397621=138=140=244=1254=155=SYMABC59=060=20231231-20:19:41453=2448=4501447=D452=28448=4502447=D452=28" +
+		"10=044"
+	msgBuf := bytes.NewBufferString(msgString)
+	s.Nil(ParseMessageWithDataDictionary(s.msg, msgBuf, dict, dict))
+
+	dest := NewMessage()
+	s.msg.CopyIntoDeep(dest)
+
+	s.Equal(msgString, string(dest.Build()))
+
+	msgBuf.Reset()
+	s.Equal(msgString, string(dest.Build()))
 }
 
 func checkFieldInt(s *MessageSuite, fields FieldMap, tag, expected int) {
