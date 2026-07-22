@@ -29,11 +29,12 @@ import (
 // buf). All methods are called only from the writeLoop goroutine; assertions
 // read state after writeLoop returns.
 type mockConn struct {
-	buf        bytes.Buffer
-	writeErrs  []error
-	writeCalls int
-	deadlines  int
-	closeCalls int
+	buf         bytes.Buffer
+	writeErrs   []error
+	writeCalls  int
+	deadlineErr error
+	deadlines   int
+	closeCalls  int
 }
 
 func (c *mockConn) Write(p []byte) (int, error) {
@@ -45,15 +46,18 @@ func (c *mockConn) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
-func (c *mockConn) Close() error                       { c.closeCalls++; return nil }
-func (c *mockConn) Read(p []byte) (int, error)         { return 0, os.ErrClosed }
-func (c *mockConn) LocalAddr() net.Addr                { return nil }
-func (c *mockConn) RemoteAddr() net.Addr               { return nil }
-func (c *mockConn) SetDeadline(t time.Time) error      { return nil }
-func (c *mockConn) SetReadDeadline(t time.Time) error  { return nil }
-func (c *mockConn) SetWriteDeadline(t time.Time) error { c.deadlines++; return nil }
+func (c *mockConn) Close() error                      { c.closeCalls++; return nil }
+func (c *mockConn) Read(_ []byte) (int, error)        { return 0, os.ErrClosed }
+func (c *mockConn) LocalAddr() net.Addr               { return nil }
+func (c *mockConn) RemoteAddr() net.Addr              { return nil }
+func (c *mockConn) SetDeadline(_ time.Time) error     { return nil }
+func (c *mockConn) SetReadDeadline(_ time.Time) error { return nil }
+func (c *mockConn) SetWriteDeadline(_ time.Time) error {
+	c.deadlines++
+	return c.deadlineErr
+}
 
-func TestWriteLoop(t *testing.T) {
+func TestWriteLoopWithoutTimeout(t *testing.T) {
 	conn := &mockConn{}
 	msgOut := make(chan []byte)
 
@@ -63,18 +67,33 @@ func TestWriteLoop(t *testing.T) {
 		msgOut <- []byte("test msg 3")
 		close(msgOut)
 	}()
-	writeLoop(conn, msgOut, nullLog{})
+	writeLoop(conn, msgOut, 0, nullLog{})
 
 	expected := "test msg 1 test msg 2 test msg 3"
 
 	if conn.buf.String() != expected {
 		t.Errorf("expected %v got %v", expected, conn.buf.String())
 	}
-	if conn.deadlines != 3 {
-		t.Errorf("expected a write deadline set before each of 3 writes, got %v", conn.deadlines)
+	if conn.deadlines != 0 {
+		t.Errorf("disabled timeout must not set a deadline, got %v calls", conn.deadlines)
 	}
 	if conn.closeCalls != 0 {
 		t.Errorf("clean channel close must not close the connection, got %v Close calls", conn.closeCalls)
+	}
+}
+
+func TestWriteLoopSetsDeadlineBeforeEveryWrite(t *testing.T) {
+	conn := &mockConn{}
+	msgOut := make(chan []byte, 3)
+	msgOut <- []byte("one")
+	msgOut <- []byte("two")
+	msgOut <- []byte("three")
+	close(msgOut)
+
+	writeLoop(conn, msgOut, time.Second, nullLog{})
+
+	if conn.deadlines != 3 {
+		t.Errorf("expected a write deadline before each write, got %v calls", conn.deadlines)
 	}
 }
 
@@ -101,7 +120,7 @@ func TestWriteLoopWriteErrorTeardown(t *testing.T) {
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
-		writeLoop(conn, msgOut, nullLog{})
+		writeLoop(conn, msgOut, time.Second, nullLog{})
 	}()
 
 	select {
@@ -120,6 +139,53 @@ func TestWriteLoopWriteErrorTeardown(t *testing.T) {
 	}
 	if conn.buf.Len() != 0 {
 		t.Errorf("no bytes should reach the connection after a failed write, got %q", conn.buf.String())
+	}
+}
+
+func TestWriteLoopDeadlineErrorTeardown(t *testing.T) {
+	conn := &mockConn{deadlineErr: os.ErrInvalid}
+	msgOut := make(chan []byte, 1)
+	msgOut <- []byte("must not be written")
+	close(msgOut)
+
+	writeLoop(conn, msgOut, time.Second, nullLog{})
+
+	if conn.writeCalls != 0 {
+		t.Errorf("deadline failure must prevent an unbounded write, got %v writes", conn.writeCalls)
+	}
+	if conn.closeCalls != 1 {
+		t.Errorf("deadline failure must close the connection once, got %v calls", conn.closeCalls)
+	}
+}
+
+func TestWriteLoopBlockedWriteTimesOutAndDrainsProducer(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer peer.Close()
+
+	msgOut := make(chan []byte)
+	producerDone := make(chan struct{})
+	go func() {
+		defer close(producerDone)
+		msgOut <- []byte("blocked write")
+		msgOut <- []byte("queued behind blocked write")
+		close(msgOut)
+	}()
+
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		writeLoop(conn, msgOut, 100*time.Millisecond, nullLog{})
+	}()
+
+	select {
+	case <-producerDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("producer remained blocked after the socket write deadline")
+	}
+	select {
+	case <-loopDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writeLoop did not return after draining the closed output channel")
 	}
 }
 

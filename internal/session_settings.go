@@ -17,6 +17,7 @@ type SessionSettings struct {
 	EnableNextExpectedMsgSeqNum  bool
 	SkipCheckLatency             bool
 	MaxLatency                   time.Duration
+	SocketWriteTimeout           time.Duration
 	DisableMessagePersist        bool
 	TimeZone                     *time.Location
 	ResetSeqTime                 time.Time

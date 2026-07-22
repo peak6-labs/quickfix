@@ -62,12 +62,27 @@ func (s *SessionFactorySuite) TestDefaults() {
 	s.Equal("", session.DefaultApplVerID)
 	s.False(session.InitiateLogon)
 	s.Equal(0, session.ResendRequestChunkSize)
+	s.Zero(session.SocketWriteTimeout)
 	s.False(session.EnableLastMsgSeqNumProcessed)
 	s.False(session.SkipCheckLatency)
 	s.Equal(Millis, session.timestampPrecision)
 	s.Equal(120*time.Second, session.MaxLatency)
 	s.False(session.DisableMessagePersist)
 	s.False(session.HeartBtIntOverride)
+}
+
+func (s *SessionFactorySuite) TestSocketWriteTimeout() {
+	s.SessionSettings.Set(config.SocketWriteTimeout, "250ms")
+	session, err := s.newSession(s.SessionID, s.MessageStoreFactory, s.SessionSettings, s.LogFactory, s.App)
+	s.NoError(err)
+	s.Equal(250*time.Millisecond, session.SocketWriteTimeout)
+
+	for _, value := range []string{"not-a-duration", "0s", "-1s"} {
+		s.SetupTest()
+		s.SessionSettings.Set(config.SocketWriteTimeout, value)
+		_, err = s.newSession(s.SessionID, s.MessageStoreFactory, s.SessionSettings, s.LogFactory, s.App)
+		s.Error(err, "SocketWriteTimeout=%q must be rejected", value)
+	}
 }
 
 func (s *SessionFactorySuite) TestResetOnLogon() {

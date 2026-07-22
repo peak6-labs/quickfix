@@ -20,42 +20,38 @@ import (
 	"time"
 )
 
-// writeTimeout bounds each socket write. A peer that stops reading — e.g.
-// both sides of a session answering each other's resend requests at once,
-// neither draining inbound (mutual TCP backpressure) — would otherwise block
-// Write forever with no error and no timeout. Package-level so tests can
-// shorten it.
-var writeTimeout = 30 * time.Second
-
-func writeLoop(connection net.Conn, messageOut chan []byte, log Log) {
+func writeLoop(connection net.Conn, messageOut chan []byte, writeTimeout time.Duration, log Log) {
 	for {
 		msg, ok := <-messageOut
 		if !ok {
 			return
 		}
 
-		if err := connection.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
-			log.OnEvent(err.Error())
+		if writeTimeout > 0 {
+			if err := connection.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+				log.OnEvent(err.Error())
+				closeAndDrainConnection(connection, messageOut, log)
+				return
+			}
 		}
 		if _, err := connection.Write(msg); err != nil {
 			log.OnEvent(err.Error())
-			// A failed write is fatal to the connection. Tear it down in an
-			// order that unwedges every dependent goroutine:
-			//  1. Close the conn: readLoop's blocked Read fails and it
-			//     closes msgIn.
-			//  2. Drain messageOut: a session goroutine blocked in a
-			//     sendBytes channel send (e.g. mid-resendMessages) unblocks,
-			//     returns to its event loop, sees the closed msgIn, and runs
-			//     onDisconnect — which closes messageOut and ends the drain.
-			// Closing before draining is load-bearing: the drain terminates
-			// only via that disconnect path.
-			if closeErr := connection.Close(); closeErr != nil {
-				log.OnEvent(closeErr.Error())
-			}
-			for range messageOut { //nolint:revive // discard until closed
-			}
+			closeAndDrainConnection(connection, messageOut, log)
 			return
 		}
+	}
+}
+
+// closeAndDrainConnection tears down a failed writer in an order that
+// unwedges the session and reader goroutines. Closing the connection makes the
+// reader fail and eventually disconnect the session. Draining messageOut lets
+// a session blocked mid-resend finish sending, observe that disconnect, and
+// close messageOut. Closing before draining is therefore load-bearing.
+func closeAndDrainConnection(connection net.Conn, messageOut chan []byte, log Log) {
+	if err := connection.Close(); err != nil {
+		log.OnEvent(err.Error())
+	}
+	for range messageOut { //nolint:revive // discard until session disconnects
 	}
 }
 

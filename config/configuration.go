@@ -476,6 +476,23 @@ const (
 	// Valid Values:
 	//  - Any positive integer
 	MaxLatency string = "MaxLatency"
+
+	// SocketWriteTimeout bounds each write to the FIX session's network connection.
+	// A write that exceeds the timeout fails and disconnects the session. This is
+	// useful when a peer stops reading and TCP backpressure would otherwise block
+	// the session indefinitely. Applies to both initiators and acceptors.
+	//
+	// Example Values:
+	//  - SocketWriteTimeout=30s
+	//  - SocketWriteTimeout=500ms
+	//
+	// Required: No
+	//
+	// Default: 0 (no timeout)
+	//
+	// Valid Values:
+	//  - A positive go time.Duration
+	SocketWriteTimeout string = "SocketWriteTimeout"
 )
 
 const (
