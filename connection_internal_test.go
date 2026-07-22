@@ -97,8 +97,28 @@ func TestWriteLoopSetsDeadlineBeforeEveryWrite(t *testing.T) {
 	}
 }
 
-// TestWriteLoopWriteErrorTeardown covers the fatal-write path: a write that
-// fails (e.g. deadline exceeded because the peer stopped reading) must close
+func TestWriteLoopWithoutTimeoutPreservesWriteErrorBehavior(t *testing.T) {
+	conn := &mockConn{writeErrs: []error{os.ErrClosed}}
+	msgOut := make(chan []byte, 2)
+	msgOut <- []byte("failing msg")
+	msgOut <- []byte("next msg")
+	close(msgOut)
+
+	writeLoop(conn, msgOut, 0, nullLog{})
+
+	if conn.closeCalls != 0 {
+		t.Errorf("disabled timeout must preserve the existing non-fatal write-error path, got %v Close calls", conn.closeCalls)
+	}
+	if conn.writeCalls != 2 {
+		t.Errorf("disabled timeout must continue after a write error, got %v writes", conn.writeCalls)
+	}
+	if conn.buf.String() != "next msg" {
+		t.Errorf("expected the next message to be written, got %q", conn.buf.String())
+	}
+}
+
+// TestWriteLoopWriteErrorTeardown covers the opted-in fatal-write path: a write
+// that fails (e.g. deadline exceeded because the peer stopped reading) must close
 // the connection and drain messageOut so a session goroutine blocked in a
 // send can reach its disconnect path, and writeLoop must return only once
 // messageOut is closed. This is the escape hatch for the mutual

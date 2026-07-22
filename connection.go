@@ -36,8 +36,10 @@ func writeLoop(connection net.Conn, messageOut chan []byte, writeTimeout time.Du
 		}
 		if _, err := connection.Write(msg); err != nil {
 			log.OnEvent(err.Error())
-			closeAndDrainConnection(connection, messageOut, log)
-			return
+			if writeTimeout > 0 {
+				closeAndDrainConnection(connection, messageOut, log)
+				return
+			}
 		}
 	}
 }
