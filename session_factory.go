@@ -245,6 +245,16 @@ func (f sessionFactory) newSession(
 		}
 	}
 
+	if settings.HasSetting(config.SocketWriteTimeout) {
+		if s.SocketWriteTimeout, err = settings.DurationSetting(config.SocketWriteTimeout); err != nil {
+			return
+		}
+		if s.SocketWriteTimeout <= 0 {
+			err = errors.New("SocketWriteTimeout must be greater than zero")
+			return
+		}
+	}
+
 	if settings.HasSetting(config.StartTime) || settings.HasSetting(config.EndTime) {
 		var startTimeStr, endTimeStr string
 		if startTimeStr, err = settings.Setting(config.StartTime); err != nil {

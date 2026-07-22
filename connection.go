@@ -15,18 +15,45 @@
 
 package quickfix
 
-import "io"
+import (
+	"net"
+	"time"
+)
 
-func writeLoop(connection io.Writer, messageOut chan []byte, log Log) {
+func writeLoop(connection net.Conn, messageOut chan []byte, writeTimeout time.Duration, log Log) {
 	for {
 		msg, ok := <-messageOut
 		if !ok {
 			return
 		}
 
+		if writeTimeout > 0 {
+			if err := connection.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+				log.OnEvent(err.Error())
+				closeAndDrainConnection(connection, messageOut, log)
+				return
+			}
+		}
 		if _, err := connection.Write(msg); err != nil {
 			log.OnEvent(err.Error())
+			if writeTimeout > 0 {
+				closeAndDrainConnection(connection, messageOut, log)
+				return
+			}
 		}
+	}
+}
+
+// closeAndDrainConnection tears down a failed writer in an order that
+// unwedges the session and reader goroutines. Closing the connection makes the
+// reader fail and eventually disconnect the session. Draining messageOut lets
+// a session blocked mid-resend finish sending, observe that disconnect, and
+// close messageOut. Closing before draining is therefore load-bearing.
+func closeAndDrainConnection(connection net.Conn, messageOut chan []byte, log Log) {
+	if err := connection.Close(); err != nil {
+		log.OnEvent(err.Error())
+	}
+	for range messageOut { //nolint:revive // discard until session disconnects
 	}
 }
 

@@ -372,7 +372,7 @@ func (a *Acceptor) handleConnection(netConn net.Conn) {
 		readLoop(parser, msgIn, a.globalLog)
 	}()
 
-	writeLoop(netConn, msgOut, a.globalLog)
+	writeLoop(netConn, msgOut, session.SocketWriteTimeout, a.globalLog)
 }
 
 func (a *Acceptor) dynamicSessionsLoop() {
