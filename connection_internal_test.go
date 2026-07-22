@@ -17,12 +17,44 @@ package quickfix
 
 import (
 	"bytes"
+	"net"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
+// mockConn is a minimal net.Conn for exercising writeLoop. Write returns the
+// error queued in writeErrs for that call (nil = success, message appended to
+// buf). All methods are called only from the writeLoop goroutine; assertions
+// read state after writeLoop returns.
+type mockConn struct {
+	buf        bytes.Buffer
+	writeErrs  []error
+	writeCalls int
+	deadlines  int
+	closeCalls int
+}
+
+func (c *mockConn) Write(p []byte) (int, error) {
+	call := c.writeCalls
+	c.writeCalls++
+	if call < len(c.writeErrs) && c.writeErrs[call] != nil {
+		return 0, c.writeErrs[call]
+	}
+	return c.buf.Write(p)
+}
+
+func (c *mockConn) Close() error                       { c.closeCalls++; return nil }
+func (c *mockConn) Read(p []byte) (int, error)         { return 0, os.ErrClosed }
+func (c *mockConn) LocalAddr() net.Addr                { return nil }
+func (c *mockConn) RemoteAddr() net.Addr               { return nil }
+func (c *mockConn) SetDeadline(t time.Time) error      { return nil }
+func (c *mockConn) SetReadDeadline(t time.Time) error  { return nil }
+func (c *mockConn) SetWriteDeadline(t time.Time) error { c.deadlines++; return nil }
+
 func TestWriteLoop(t *testing.T) {
-	writer := bytes.NewBufferString("")
+	conn := &mockConn{}
 	msgOut := make(chan []byte)
 
 	go func() {
@@ -31,12 +63,63 @@ func TestWriteLoop(t *testing.T) {
 		msgOut <- []byte("test msg 3")
 		close(msgOut)
 	}()
-	writeLoop(writer, msgOut, nullLog{})
+	writeLoop(conn, msgOut, nullLog{})
 
 	expected := "test msg 1 test msg 2 test msg 3"
 
-	if writer.String() != expected {
-		t.Errorf("expected %v got %v", expected, writer.String())
+	if conn.buf.String() != expected {
+		t.Errorf("expected %v got %v", expected, conn.buf.String())
+	}
+	if conn.deadlines != 3 {
+		t.Errorf("expected a write deadline set before each of 3 writes, got %v", conn.deadlines)
+	}
+	if conn.closeCalls != 0 {
+		t.Errorf("clean channel close must not close the connection, got %v Close calls", conn.closeCalls)
+	}
+}
+
+// TestWriteLoopWriteErrorTeardown covers the fatal-write path: a write that
+// fails (e.g. deadline exceeded because the peer stopped reading) must close
+// the connection and drain messageOut so a session goroutine blocked in a
+// send can reach its disconnect path, and writeLoop must return only once
+// messageOut is closed. This is the escape hatch for the mutual
+// resend-backpressure deadlock (both peers writing, neither reading).
+func TestWriteLoopWriteErrorTeardown(t *testing.T) {
+	conn := &mockConn{writeErrs: []error{os.ErrDeadlineExceeded}}
+	msgOut := make(chan []byte)
+
+	producerDone := make(chan struct{})
+	go func() {
+		defer close(producerDone)
+		msgOut <- []byte("failing msg")
+		// This send blocks until the teardown drain consumes it — exactly
+		// the position of a session goroutine stuck mid-resend.
+		msgOut <- []byte("queued msg")
+		close(msgOut)
+	}()
+
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		writeLoop(conn, msgOut, nullLog{})
+	}()
+
+	select {
+	case <-producerDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("producer still blocked: writeLoop did not drain messageOut after a write error")
+	}
+	select {
+	case <-loopDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writeLoop did not return after messageOut was drained and closed")
+	}
+
+	if conn.closeCalls != 1 {
+		t.Errorf("expected the connection closed exactly once on write error, got %v", conn.closeCalls)
+	}
+	if conn.buf.Len() != 0 {
+		t.Errorf("no bytes should reach the connection after a failed write, got %q", conn.buf.String())
 	}
 }
 
